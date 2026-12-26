@@ -1,0 +1,13 @@
+name: Statement comparison and fresh kernel replay
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    uses: ./.github/workflows/lean.yml
+    with:
+      fresh: true

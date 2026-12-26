@@ -1,0 +1,30 @@
+# Lake and Lean
+.lake/
+*.olean
+*.ilean
+*.olean.*
+*.olean.private
+*.lean.trace
+
+# Python and local development
+__pycache__/
+*.py[cod]
+.venv/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+/certificate.json
+/types.txt
+
+# TeX byproducts
+*.aux
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.out
+*.synctex.gz
+*.toc

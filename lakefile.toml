@@ -1,0 +1,29 @@
+name = "williams_sse"
+version = "0.1.0"
+defaultTargets = ["SSE","SSEID","Binding","Paper"]
+
+[leanOptions]
+autoImplicit = false
+
+[[require]]
+name = "mathlib"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "0df444a360eaa60ab8c11dca51a86af692955474"
+
+[[lean_lib]]
+name = "Definitions"
+
+[[lean_lib]]
+name = "SSE"
+
+[[lean_lib]]
+name = "Solutions"
+
+[[lean_lib]]
+name = "SSEID"
+
+[[lean_lib]]
+name = "Binding"
+
+[[lean_lib]]
+name = "Paper"

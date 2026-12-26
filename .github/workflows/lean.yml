@@ -1,0 +1,159 @@
+name: Lean proofs and examples
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      fresh:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  LEAN_NUM_THREADS: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
+  BUILD_KEY: sse-${{ inputs.fresh && 'replay' || 'verify' }}-${{ github.run_id }}-${{ github.sha }}
+
+defaults:
+  run:
+    shell: bash
+
+# Only one dependency chain runs at a time. Each job resumes the preceding
+# job's exact build within the same workflow run. No cross-commit fallback.
+jobs:
+  part1:
+    name: Build 1 of 5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PART: "1"
+      PREVIOUS: "0"
+    steps: &build
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Make room for Mathlib and the checked modules
+        run: |
+          set -euo pipefail
+          if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux ]]; then
+            # Only preinstalled SDKs on GitHub's disposable Ubuntu machines.
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          df -h .
+          test "$(df -Pk . | awk 'NR == 2 {print $4}')" -ge 20971520
+
+      - name: Check module coverage and release metadata
+        run: |
+          set -euo pipefail
+          python3 -B scripts/check_release.py --checksums
+          python3 -B scripts/ci.py --plan
+
+      - name: Install the pinned Lean toolchain
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 -o elan.tar.gz https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz
+          echo '797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  elan.tar.gz' | sha256sum --check
+          tar -xzf elan.tar.gz elan-init
+          ./elan-init -y --default-toolchain none --no-modify-path
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat lean-toolchain)"
+          "$HOME/.elan/bin/lean" --version
+
+      - name: Fetch and check the locked dependencies
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci.py --prepare
+          python3 -B scripts/check_release.py --packages-dir .lake/packages
+          git diff --exit-code -- lean-toolchain lakefile.toml lake-manifest.json
+
+      - name: Restore the preceding part
+        if: env.PART != '1'
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .lake/build
+          key: ${{ env.BUILD_KEY }}-part-${{ env.PREVIOUS }}
+          fail-on-cache-miss: true
+
+      - name: Compile the next dependency chains
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci.py --part "$PART"
+          git diff --exit-code
+
+      - name: Pass the project build to the next part
+        if: env.PART != '5'
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .lake/build
+          key: ${{ env.BUILD_KEY }}-part-${{ env.PART }}
+
+      - name: Replay proofs, audit axioms and check executable examples
+        if: env.PART == '5'
+        run: |
+          set -euo pipefail
+          if ! python3 -B verify.py --check-built > "$RUNNER_TEMP/audit.log" 2>&1; then
+            tail -n 120 "$RUNNER_TEMP/audit.log"
+            exit 1
+          fi
+          grep -E '^(Checked [0-9]+ imported modules|Lake, kernel replay)' "$RUNNER_TEMP/audit.log"
+          python3 -B scripts/examples.py
+          git diff --exit-code
+
+      - name: Compare all printed Lean types and replay from an empty environment
+        if: env.PART == '5' && inputs.fresh
+        run: |
+          set -euo pipefail
+          lake env lean -DwarningAsError=true Statements.lean > "$RUNNER_TEMP/types.txt"
+          python3 -B scripts/check_release.py --types "$RUNNER_TEMP/types.txt" --checksums
+          if ! lake env leanchecker --fresh --verbose Paper > "$RUNNER_TEMP/kernel.log" 2>&1; then
+            tail -n 100 "$RUNNER_TEMP/kernel.log"
+            exit 1
+          fi
+          tail -n 5 "$RUNNER_TEMP/kernel.log"
+          git diff --exit-code
+
+  part2:
+    name: Build 2 of 5
+    needs: part1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PART: "2"
+      PREVIOUS: "1"
+    steps: *build
+
+  part3:
+    name: Build 3 of 5
+    needs: part2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PART: "3"
+      PREVIOUS: "2"
+    steps: *build
+
+  part4:
+    name: Build 4 of 5
+    needs: part3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PART: "4"
+      PREVIOUS: "3"
+    steps: *build
+
+  part5:
+    name: Build 5 of 5 and verify
+    needs: part4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PART: "5"
+      PREVIOUS: "4"
+    steps: *build
